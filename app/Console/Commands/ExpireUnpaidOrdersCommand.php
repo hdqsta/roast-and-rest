@@ -35,6 +35,8 @@ class ExpireUnpaidOrdersCommand extends Command
             ->where('expires_at', '<=', now())
             // Guest said they paid: the cashier decides, never the clock.
             ->whereNull('payment_claimed_at')
+            // Money already came in, just not the right amount: same rule.
+            ->where('needs_review', false)
             ->get();
 
         $count = $expiredOrders->count();

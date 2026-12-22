@@ -130,6 +130,15 @@ class Order extends Model
         return $this->payment_status === PaymentStatus::Paid;
     }
 
+    /**
+     * Held because the gateway settled a different amount than the order total.
+     * A late payment is also under review, but that order is already paid.
+     */
+    public function hasAmountMismatch(): bool
+    {
+        return $this->needs_review && ! $this->isPaid();
+    }
+
     public function isExpired(): bool
     {
         return $this->expires_at !== null && $this->expires_at->isPast();

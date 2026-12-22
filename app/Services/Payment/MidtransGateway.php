@@ -165,7 +165,7 @@ class MidtransGateway implements PaymentGateway
         return new PaymentNotification(
             gateway: 'midtrans',
             providerRef: $ref,
-            amount: (int) floatval($body['gross_amount'] ?? $payment->amount),
+            amount: (int) floatval($body['gross_amount'] ?? 0),
             status: $status,
             dedupeKey: "midtrans_fetch_{$ref}_{$status->value}",
             payload: $body,

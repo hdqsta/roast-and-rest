@@ -50,6 +50,13 @@ class CashierBoard extends Component
     {
         $order = Order::findOrFail($orderId);
 
+        // The board may not have refreshed since the mismatch arrived.
+        if ($order->hasAmountMismatch()) {
+            session()->flash('error', "Nominal pembayaran {$order->order_number} tidak cocok. Selesaikan lewat review.");
+
+            return;
+        }
+
         if ($order->payment_status !== PaymentStatus::Paid) {
             $stateMachine->markAsPaid($order, auth()->user());
 
@@ -74,6 +81,12 @@ class CashierBoard extends Component
             return;
         }
 
+        // Close the held payment too, or the next reconcile would flag the order again.
+        if ($order->hasAmountMismatch()) {
+            $order->update(['needs_review' => false]);
+            $order->latestPayment?->update(['status' => PaymentStatus::Expired]);
+        }
+
         $stateMachine->cancelOrder($order, 'Dibatalkan oleh kasir');
         session()->flash('success', "Pesanan {$order->order_number} telah dibatalkan.");
     }
@@ -81,6 +94,12 @@ class CashierBoard extends Component
     public function resolveReview(int $orderId): void
     {
         $order = Order::findOrFail($orderId);
+
+        // Approving a mismatch means the cashier settled the difference with the guest.
+        if ($order->hasAmountMismatch()) {
+            $order->update(['payment_status' => PaymentStatus::Paid, 'paid_at' => now()]);
+            $order->latestPayment?->update(['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        }
 
         $order->update([
             'needs_review' => false,

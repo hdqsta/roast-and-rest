@@ -136,7 +136,7 @@ class XenditGateway implements PaymentGateway
         return new PaymentNotification(
             gateway: 'xendit',
             providerRef: $ref,
-            amount: (int) ($body['amount'] ?? $payment->amount),
+            amount: (int) ($body['amount'] ?? 0),
             status: $status,
             dedupeKey: "xendit_fetch_{$ref}_{$status->value}",
             payload: $body,

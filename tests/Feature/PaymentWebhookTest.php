@@ -93,7 +93,7 @@ class PaymentWebhookTest extends TestCase
         config(['payment.midtrans.server_key' => 'SB-Mid-server-TESTKEY123']);
 
         $table = Table::factory()->create();
-        $order = Order::factory()->create(['order_number' => 'ORD-DUP-001', 'table_id' => $table->id]);
+        $order = Order::factory()->create(['order_number' => 'ORD-DUP-001', 'table_id' => $table->id, 'total_amount' => 20000]);
         $payment = Payment::create([
             'order_id' => $order->id,
             'gateway' => 'midtrans',
@@ -141,6 +141,7 @@ class PaymentWebhookTest extends TestCase
             'order_status' => OrderStatus::Cancelled,
             'payment_status' => PaymentStatus::Expired,
             'needs_review' => false,
+            'total_amount' => 50000,
         ]);
 
         $payment = Payment::create([
@@ -256,6 +257,7 @@ class PaymentWebhookTest extends TestCase
         $table = Table::factory()->create();
         $order = Order::factory()->create([
             'order_number' => 'ORD-XENDIT-001',
+            'total_amount' => 35000,
             'table_id' => $table->id,
             'order_status' => OrderStatus::PendingPayment,
             'payment_status' => PaymentStatus::Pending,

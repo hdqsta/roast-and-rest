@@ -4,7 +4,7 @@
     $rp = fn (int $n) => 'Rp '.number_format($n, 0, ',', '.');
     $payment = $order->latestPayment;
     $isManualQris = $payment?->gateway === 'manual';
-    $isPending = $order->order_status === Status::PendingPayment;
+    $isPending = $order->order_status === Status::PendingPayment && ! $order->hasAmountMismatch();
     $isClaimed = $isPending && $order->payment_claimed_at !== null;
     $isExpired = $order->isExpired() && ! $isClaimed;
     $isPaid = $order->payment_status === PaymentStatus::Paid && $order->order_status !== Status::Cancelled;

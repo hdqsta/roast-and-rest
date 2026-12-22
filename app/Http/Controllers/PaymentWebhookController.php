@@ -96,15 +96,10 @@ class PaymentWebhookController extends Controller
 
             // Handle PAID status
             if ($notification->status === PaymentStatus::Paid) {
-                if ($payment->status !== PaymentStatus::Paid) {
-                    $payment->update([
-                        'status' => PaymentStatus::Paid,
-                        'paid_at' => now(),
-                    ]);
+                // 200, not an error: the event is recorded and a retry would carry the same amount.
+                if (! $stateMachine->settleFromGateway($payment, $notification->amount)) {
+                    return response()->json(['status' => 'amount_mismatch'], 200);
                 }
-
-                // If order was already cancelled (late payment), stateMachine flags needs_review = true
-                $stateMachine->markAsPaid($order);
             } elseif (in_array($notification->status, [PaymentStatus::Expired, PaymentStatus::Failed], true)) {
                 $payment->update([
                     'status' => $notification->status,

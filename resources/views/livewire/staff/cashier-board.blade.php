@@ -55,7 +55,8 @@
     <div class="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
         @forelse ($orders as $order)
             @php
-                $awaitingPayment = $order->payment_status === \App\Enums\PaymentStatus::Pending && $order->order_status !== \App\Enums\OrderStatus::Cancelled;
+                $mismatch = $order->hasAmountMismatch();
+                $awaitingPayment = ! $mismatch && $order->payment_status === \App\Enums\PaymentStatus::Pending && $order->order_status !== \App\Enums\OrderStatus::Cancelled;
                 $claimed = $order->isPaymentClaimed();
                 $claimOverdue = $order->isPaymentClaimOverdue();
             @endphp
@@ -69,6 +70,8 @@
                             <p class="text-sm font-bold text-error" role="alert">Sudah {{ (int) floor($order->payment_claimed_at->diffInMinutes(now())) }} menit, cek mutasi atau batalkan.</p>
                         @endif
                     </div>
+                @elseif ($mismatch)
+                    <p class="pill pill-error justify-self-start">Perlu review: nominal tidak cocok</p>
                 @elseif ($order->needs_review)
                     <p class="pill pill-error justify-self-start">Perlu review: dibayar setelah kedaluwarsa</p>
                 @elseif ($awaitingPayment)
@@ -125,7 +128,12 @@
                         </button>
                     @endif
 
-                    @if ($order->needs_review)
+                    @if ($mismatch)
+                        <p class="text-sm font-bold text-error">Uang masuk {{ $rp((int) $order->latestPayment?->received_amount) }}, seharusnya {{ $order->formatted_total }}. Cek mutasi dan selesaikan selisihnya dengan pelanggan.</p>
+                        <button type="button" wire:click="resolveReview({{ $order->id }})" wire:confirm="Selisih pembayaran {{ $order->order_number }} sudah beres? Pesanan akan dicatat lunas {{ $order->formatted_total }} dan dikirim ke bar." class="btn btn-primary btn-block">
+                            Selisih beres, kirim ke bar
+                        </button>
+                    @elseif ($order->needs_review)
                         <button type="button" wire:click="resolveReview({{ $order->id }})" class="btn btn-primary btn-block">
                             Setujui dan kirim ke bar
                         </button>
@@ -143,7 +151,7 @@
                         @endif
                     </div>
 
-                    @if (! $order->isPaid() && $order->order_status !== \App\Enums\OrderStatus::Cancelled)
+                    @if ($mismatch || (! $order->isPaid() && $order->order_status !== \App\Enums\OrderStatus::Cancelled))
                         {{-- Dipisah dari tombol lain supaya tidak tertekan tidak sengaja. --}}
                         <div class="mt-2 flex justify-end border-t border-dashed border-rule pt-3">
                             <button type="button" wire:click="cancelOrder({{ $order->id }})" wire:confirm="Batalkan pesanan {{ $order->order_number }} (Meja {{ $order->table->number ?? '-' }})? Pesanan yang dibatalkan tidak bisa dikembalikan." class="btn btn-ghost btn-sm text-error">

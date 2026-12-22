@@ -24,7 +24,7 @@ Small cafés lose time taking orders and matching payments by hand. Here the gue
 | Table QR | `/t/{token}` opens the menu for that table. Tokens can be regenerated, and QR cards with the café logo are printed from the admin panel, rendered on our own server. |
 | Guest ordering | Categories, product options, cart, notes, order status page, and a list of today's orders. |
 | Payments | Static QRIS confirmed by the cashier, or dynamic QRIS through Midtrans or Xendit. Unpaid orders expire after 15 minutes. |
-| Webhooks | Signature check and event-level idempotency: a replayed callback never pays an order twice. |
+| Webhooks | Signature check and event-level idempotency: a replayed callback never pays an order twice. An amount that differs from the order total holds the order for cashier review. |
 | Staff boards | Cashier, bar station, delivery, and sold-out toggles. Thermal receipts on 58 mm paper. |
 | Admin | Products, options, tables, staff accounts with roles (`admin`, `cashier`, `bar`, `waiter`). |
 

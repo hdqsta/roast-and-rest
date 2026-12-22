@@ -52,12 +52,12 @@ class ReconcilePendingPaymentsCommand extends Command
                 $notification = $driver->fetchStatus($payment);
 
                 if ($notification->status === PaymentStatus::Paid) {
-                    $payment->update([
-                        'status' => PaymentStatus::Paid,
-                        'paid_at' => now(),
-                    ]);
+                    if (! $stateMachine->settleFromGateway($payment, $notification->amount)) {
+                        $this->warn("Pembayaran {$payment->provider_ref} ditahan: nominal tidak cocok dengan total pesanan.");
 
-                    $stateMachine->markAsPaid($payment->order);
+                        continue;
+                    }
+
                     $reconciled++;
 
                     $this->info("Pembayaran {$payment->provider_ref} berhasil direkonsiliasi: LUNAS.");

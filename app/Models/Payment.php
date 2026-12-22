@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'gateway',
     'provider_ref',
     'amount',
+    'received_amount',
     'status',
     'qr_string',
     'qr_url',
@@ -36,6 +37,7 @@ class Payment extends Model
     {
         return [
             'amount' => 'integer',
+            'received_amount' => 'integer',
             'status' => PaymentStatus::class,
             'expires_at' => 'datetime',
             'paid_at' => 'datetime',

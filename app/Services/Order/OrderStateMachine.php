@@ -5,8 +5,10 @@ namespace App\Services\Order;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use DomainException;
+use Illuminate\Support\Facades\Log;
 
 class OrderStateMachine
 {
@@ -35,6 +37,38 @@ class OrderStateMachine
             'order_status' => OrderStatus::Confirmed,
             'paid_at' => now(),
         ]);
+    }
+
+    /**
+     * Apply a settlement reported by a gateway. Money that does not match the order
+     * total never pays the order: it is held for the cashier, who can see both amounts.
+     *
+     * @return bool false when the amount did not match
+     */
+    public function settleFromGateway(Payment $payment, int $receivedAmount): bool
+    {
+        $order = $payment->order;
+
+        if (! $order->isPaid() && $receivedAmount !== $order->total_amount) {
+            $payment->update(['received_amount' => $receivedAmount]);
+            $order->update(['needs_review' => true]);
+
+            Log::warning("Payment amount mismatch for {$order->order_number}", [
+                'expected' => $order->total_amount,
+                'received' => $receivedAmount,
+            ]);
+
+            return false;
+        }
+
+        if ($payment->status !== PaymentStatus::Paid) {
+            $payment->update(['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        }
+
+        // If the order was already cancelled (late payment), this flags needs_review.
+        $this->markAsPaid($order);
+
+        return true;
     }
 
     /**
