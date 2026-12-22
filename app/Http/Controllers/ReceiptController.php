@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 class ReceiptController extends Controller
 {
     /**
-     * Display a 58mm/80mm thermal receipt print view.
+     * Display a 58mm thermal receipt print view.
      */
     public function print(Request $request, Order $order): View
     {
