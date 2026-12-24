@@ -7,6 +7,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
 use App\Models\Order;
 use App\Services\Order\OrderStateMachine;
+use DomainException;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -50,24 +51,12 @@ class CashierBoard extends Component
     {
         $order = Order::findOrFail($orderId);
 
-        // The board may not have refreshed since the mismatch arrived.
-        if ($order->hasAmountMismatch()) {
-            session()->flash('error', "Nominal pembayaran {$order->order_number} tidak cocok. Selesaikan lewat review.");
-
-            return;
-        }
-
-        if ($order->payment_status !== PaymentStatus::Paid) {
-            $stateMachine->markAsPaid($order, auth()->user());
-
-            if ($order->latestPayment) {
-                $order->latestPayment->update([
-                    'status' => PaymentStatus::Paid,
-                    'paid_at' => now(),
-                ]);
+        try {
+            if ($stateMachine->confirmByCashier($order)) {
+                session()->flash('success', "Pembayaran untuk {$order->order_number} berhasil dikonfirmasi LUNAS.");
             }
-
-            session()->flash('success', "Pembayaran untuk {$order->order_number} berhasil dikonfirmasi LUNAS.");
+        } catch (DomainException $e) {
+            session()->flash('error', $e->getMessage());
         }
     }
 
@@ -75,38 +64,24 @@ class CashierBoard extends Component
     {
         $order = Order::findOrFail($orderId);
 
-        if ($order->isPaid()) {
+        try {
+            $stateMachine->cancelOrder($order, 'Dibatalkan oleh kasir');
+            session()->flash('success', "Pesanan {$order->order_number} telah dibatalkan.");
+        } catch (DomainException) {
             session()->flash('error', 'Pesanan yang sudah lunas tidak dapat dibatalkan langsung.');
-
-            return;
         }
-
-        // Close the held payment too, or the next reconcile would flag the order again.
-        if ($order->hasAmountMismatch()) {
-            $order->update(['needs_review' => false]);
-            $order->latestPayment?->update(['status' => PaymentStatus::Expired]);
-        }
-
-        $stateMachine->cancelOrder($order, 'Dibatalkan oleh kasir');
-        session()->flash('success', "Pesanan {$order->order_number} telah dibatalkan.");
     }
 
-    public function resolveReview(int $orderId): void
+    public function resolveReview(int $orderId, OrderStateMachine $stateMachine): void
     {
         $order = Order::findOrFail($orderId);
 
-        // Approving a mismatch means the cashier settled the difference with the guest.
-        if ($order->hasAmountMismatch()) {
-            $order->update(['payment_status' => PaymentStatus::Paid, 'paid_at' => now()]);
-            $order->latestPayment?->update(['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        try {
+            $sentToBar = $stateMachine->resolveReview($order);
+            session()->flash('success', "Review pesanan {$order->order_number} selesai.".($sentToBar ? ' Pesanan diteruskan ke Bar.' : ''));
+        } catch (DomainException $e) {
+            session()->flash('error', $e->getMessage());
         }
-
-        $order->update([
-            'needs_review' => false,
-            'order_status' => OrderStatus::Confirmed,
-        ]);
-
-        session()->flash('success', "Review pesanan {$order->order_number} selesai. Pesanan diteruskan ke Bar.");
     }
 
     public function markCompleted(int $orderId, OrderStateMachine $stateMachine): void

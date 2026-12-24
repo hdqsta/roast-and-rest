@@ -32,7 +32,13 @@ class ReconcilePendingPaymentsCommand extends Command
     public function handle(PaymentManager $paymentManager, OrderStateMachine $stateMachine): int
     {
         $pendingPayments = Payment::with('order')
-            ->where('status', PaymentStatus::Pending)
+            // Manual QRIS has no provider to ask.
+            ->where('gateway', '!=', 'manual')
+            // An expired payment may still have been paid just in time with its webhook lost. One
+            // that already received a wrong amount was closed by the cashier and stays closed.
+            ->where(fn ($q) => $q
+                ->where('status', PaymentStatus::Pending)
+                ->orWhere(fn ($q) => $q->where('status', PaymentStatus::Expired)->whereNull('received_amount')))
             ->where('created_at', '>=', now()->subHours(2))
             ->get();
 
@@ -61,10 +67,9 @@ class ReconcilePendingPaymentsCommand extends Command
                     $reconciled++;
 
                     $this->info("Pembayaran {$payment->provider_ref} berhasil direkonsiliasi: LUNAS.");
-                } elseif (in_array($notification->status, [PaymentStatus::Expired, PaymentStatus::Failed], true)) {
-                    $payment->update([
-                        'status' => $notification->status,
-                    ]);
+                } elseif ($notification->status !== $payment->status
+                    && in_array($notification->status, [PaymentStatus::Expired, PaymentStatus::Failed], true)) {
+                    $stateMachine->closeFromGateway($payment, $notification->status);
 
                     $reconciled++;
                     $this->line("Pembayaran {$payment->provider_ref} berstatus: {$notification->status->value}.");

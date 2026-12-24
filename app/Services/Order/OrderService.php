@@ -9,8 +9,11 @@ use App\Models\OrderItem;
 use App\Models\OrderItemModifier;
 use App\Models\Payment;
 use App\Services\Cart\CartService;
+use App\Services\Payment\PaymentIntent;
 use App\Services\Payment\PaymentManager;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class OrderService
@@ -75,7 +78,15 @@ class OrderService
 
             // Payment method comes from config only; guests can never pick it.
             $paymentDriver = $this->paymentManager->gateway();
-            $intent = $paymentDriver->createPayment($order);
+
+            try {
+                $intent = $paymentDriver->createPayment($order);
+            } catch (HttpClientException $e) {
+                // Keep the order: without a QR the guest is told to pay at the cashier.
+                $gateway = $this->paymentManager->defaultName();
+                Log::error("Payment gateway [{$gateway}] gave no QR for {$orderNumber}: {$e->getMessage()}");
+                $intent = new PaymentIntent($gateway, $order->total_amount, providerRef: $orderNumber, expiresAt: $expiresAt);
+            }
 
             Payment::create([
                 'order_id' => $order->id,

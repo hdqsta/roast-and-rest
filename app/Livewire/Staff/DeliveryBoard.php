@@ -73,7 +73,6 @@ class DeliveryBoard extends Component
         $waiting = Order::query()
             ->with(['table:id,number', 'items.modifiers'])
             ->where('payment_status', PaymentStatus::Paid)
-            ->where('needs_review', false)
             ->whereIn('order_status', OrderStateMachine::UNDELIVERED)
             ->orderBy('paid_at')
             ->get();

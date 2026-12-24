@@ -37,18 +37,32 @@ class DeliveryBoardTest extends TestCase
         $this->assertSame(OrderStatus::Completed, $ready->fresh()->order_status);
     }
 
-    public function test_unpaid_or_review_orders_cannot_be_marked_delivered(): void
+    public function test_unpaid_or_held_orders_cannot_be_marked_delivered(): void
     {
         $this->actingAs($this->waiter());
         $unpaid = Order::factory()->create();
-        $review = Order::factory()->paid()->create(['needs_review' => true]);
+        $wrongAmount = Order::factory()->needsReview()->create();
+        $paidLate = Order::factory()->paid()->needsReview()->create(['order_status' => OrderStatus::Cancelled]);
 
         Livewire::test(DeliveryBoard::class)
             ->call('markDelivered', $unpaid->id)
-            ->call('markDelivered', $review->id);
+            ->call('markDelivered', $wrongAmount->id)
+            ->call('markDelivered', $paidLate->id);
 
         $this->assertSame(OrderStatus::PendingPayment, $unpaid->fresh()->order_status);
-        $this->assertSame(OrderStatus::Confirmed, $review->fresh()->order_status);
+        $this->assertSame(OrderStatus::PendingPayment, $wrongAmount->fresh()->order_status);
+        $this->assertSame(OrderStatus::Cancelled, $paidLate->fresh()->order_status);
+    }
+
+    public function test_a_payment_check_does_not_hold_back_a_paid_order(): void
+    {
+        $this->actingAs($this->waiter());
+        $order = Order::factory()->paid()->needsReview()->create(['customer_name' => 'Rina']);
+
+        Livewire::test(DeliveryBoard::class)->assertSee('Rina')->call('markDelivered', $order->id);
+
+        $this->assertSame(OrderStatus::Completed, $order->fresh()->order_status);
+        $this->assertTrue($order->fresh()->needs_review);
     }
 
     public function test_a_mistaken_tap_can_be_undone(): void

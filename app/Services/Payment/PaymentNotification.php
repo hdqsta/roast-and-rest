@@ -17,5 +17,6 @@ class PaymentNotification
         public string $dedupeKey,
         public array $payload = [],
         public bool $signatureValid = false,
+        public bool $partialRefund = false,
     ) {}
 }

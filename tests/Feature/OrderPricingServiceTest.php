@@ -77,6 +77,8 @@ class OrderPricingServiceTest extends TestCase
         $whip = ModifierOption::factory()->create(['modifier_group_id' => $group->id, 'price_delta' => 10000, 'is_available' => true]);
         $gula = ModifierOption::factory()->create(['modifier_group_id' => $group->id, 'price_delta' => 5000, 'is_available' => true]);
 
+        $latte->modifierGroups()->attach($group->id);
+
         $result = app(OrderPricingService::class)->calculate([
             'a' => ['product_id' => $latte->id, 'quantity' => 3, 'modifiers' => [$whip->id, $gula->id]],
             'b' => ['product_id' => $fries->id, 'quantity' => 1],
@@ -133,5 +135,39 @@ class OrderPricingServiceTest extends TestCase
         $this->expectExceptionMessage("Produk 'Pastry Croissant' sedang habis dan tidak dapat dipesan.");
 
         $pricingService->calculate($cartItems);
+    }
+
+    public function test_option_from_another_product_is_rejected(): void
+    {
+        $product = Product::factory()->create(['price' => 30000, 'is_available' => true]);
+        $discount = ModifierOption::factory()->create(['price_delta' => -10000]);
+
+        $this->expectException(DomainException::class);
+
+        app(OrderPricingService::class)->calculate([['product_id' => $product->id, 'modifiers' => [$discount->id]]]);
+    }
+
+    public function test_required_group_cannot_be_skipped(): void
+    {
+        $product = Product::factory()->create(['is_available' => true]);
+        $group = ModifierGroup::factory()->required()->create(['name' => 'Ukuran']);
+        ModifierOption::factory()->create(['modifier_group_id' => $group->id]);
+        $product->modifierGroups()->attach($group->id);
+
+        $this->expectExceptionObject(new DomainException("Pilih Ukuran untuk {$product->name}."));
+
+        app(OrderPricingService::class)->calculate([['product_id' => $product->id]]);
+    }
+
+    public function test_more_options_than_allowed_are_rejected(): void
+    {
+        $product = Product::factory()->create(['is_available' => true]);
+        $group = ModifierGroup::factory()->create(['name' => 'Ukuran', 'max_select' => 1]);
+        $options = ModifierOption::factory()->count(2)->create(['modifier_group_id' => $group->id]);
+        $product->modifierGroups()->attach($group->id);
+
+        $this->expectExceptionObject(new DomainException("Maksimal pilih 1 opsi Ukuran untuk {$product->name}."));
+
+        app(OrderPricingService::class)->calculate([['product_id' => $product->id, 'modifiers' => $options->modelKeys()]]);
     }
 }

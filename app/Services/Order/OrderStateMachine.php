@@ -7,36 +7,80 @@ use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
+use Closure;
 use DomainException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class OrderStateMachine
 {
     /**
+     * Run a change on a fresh copy of the order while its row is locked. The scheduler,
+     * gateway webhooks and the cashier can all change one order at the same moment;
+     * deciding on an old copy could cancel an order that was just paid.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $change
+     * @return T
+     */
+    private function locked(Order $order, Closure $change): mixed
+    {
+        return DB::transaction(function () use ($order, $change): mixed {
+            $current = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $order->setRawAttributes($current->getAttributes(), true);
+
+            return $change();
+        });
+    }
+
+    /**
      * Mark an order as paid. If order was already cancelled or expired, set needs_review.
      */
     public function markAsPaid(Order $order, ?User $confirmedBy = null): void
     {
-        // If order is already cancelled, don't resurrect it. Flag for review!
-        if ($order->order_status === OrderStatus::Cancelled) {
+        $this->locked($order, function () use ($order): void {
+            if ($order->isPaid()) {
+                return; // Idempotent
+            }
+
+            // If order is already cancelled, don't resurrect it. Flag for review!
             $order->update([
                 'payment_status' => PaymentStatus::Paid,
                 'paid_at' => now(),
-                'needs_review' => true,
+                ...($order->order_status === OrderStatus::Cancelled
+                    ? ['needs_review' => true]
+                    : ['order_status' => OrderStatus::Confirmed]),
             ]);
+        });
+    }
 
-            return;
-        }
+    /**
+     * The cashier received the money. An open gateway payment keeps its own status:
+     * this money did not come through it, and paying that QR as well must be noticed.
+     *
+     * @return bool false when the order was already paid
+     */
+    public function confirmByCashier(Order $order): bool
+    {
+        return $this->locked($order, function () use ($order): bool {
+            // The board may not have refreshed since the mismatch arrived.
+            if ($order->hasAmountMismatch()) {
+                throw new DomainException("Nominal pembayaran {$order->order_number} tidak cocok. Selesaikan lewat review.");
+            }
 
-        if ($order->payment_status === PaymentStatus::Paid) {
-            return; // Idempotent
-        }
+            if ($order->isPaid()) {
+                return false;
+            }
 
-        $order->update([
-            'payment_status' => PaymentStatus::Paid,
-            'order_status' => OrderStatus::Confirmed,
-            'paid_at' => now(),
-        ]);
+            $order->payments()->updateOrCreate(
+                ['gateway' => 'manual'],
+                ['amount' => $order->total_amount, 'status' => PaymentStatus::Paid, 'paid_at' => now()],
+            );
+            $this->markAsPaid($order);
+
+            return true;
+        });
     }
 
     /**
@@ -49,26 +93,111 @@ class OrderStateMachine
     {
         $order = $payment->order;
 
-        if (! $order->isPaid() && $receivedAmount !== $order->total_amount) {
-            $payment->update(['received_amount' => $receivedAmount]);
-            $order->update(['needs_review' => true]);
+        return $this->locked($order, function () use ($order, $payment, $receivedAmount): bool {
+            // Webhook and reconcile can both report the same settlement.
+            if (in_array($payment->refresh()->status, [PaymentStatus::Paid, PaymentStatus::Refunded], true)) {
+                return true;
+            }
 
-            Log::warning("Payment amount mismatch for {$order->order_number}", [
-                'expected' => $order->total_amount,
-                'received' => $receivedAmount,
-            ]);
+            if (! $order->isPaid() && $receivedAmount !== $order->total_amount) {
+                $payment->update(['received_amount' => $receivedAmount]);
+                $order->update(['needs_review' => true]);
 
-            return false;
-        }
+                Log::warning("Payment amount mismatch for {$order->order_number}", [
+                    'expected' => $order->total_amount,
+                    'received' => $receivedAmount,
+                ]);
 
-        if ($payment->status !== PaymentStatus::Paid) {
+                return false;
+            }
+
             $payment->update(['status' => PaymentStatus::Paid, 'paid_at' => now()]);
-        }
 
-        // If the order was already cancelled (late payment), this flags needs_review.
-        $this->markAsPaid($order);
+            if ($order->isPaid()) {
+                $order->update(['needs_review' => true]);
+                Log::warning("Second payment for {$order->order_number}", ['received' => $receivedAmount]);
 
-        return true;
+                return true;
+            }
+
+            // If the order was already cancelled (late payment), this flags needs_review.
+            $this->markAsPaid($order);
+
+            return true;
+        });
+    }
+
+    /**
+     * The gateway closed a payment without receiving money (expired, denied, cancelled).
+     */
+    public function closeFromGateway(Payment $payment, PaymentStatus $status): void
+    {
+        $order = $payment->order;
+
+        $this->locked($order, function () use ($order, $payment, $status): void {
+            // Notifications can arrive late or out of order: received money stays received.
+            if (in_array($payment->refresh()->status, [PaymentStatus::Paid, PaymentStatus::Refunded], true)) {
+                return;
+            }
+
+            $payment->update(['status' => $status]);
+            $this->cancelIfUnpaid($order);
+        });
+    }
+
+    /**
+     * The gateway sent money back to the guest.
+     */
+    public function refundFromGateway(Payment $payment, bool $partial): void
+    {
+        $order = $payment->order;
+
+        $this->locked($order, function () use ($order, $payment, $partial): void {
+            if ($partial) {
+                if ($order->isPaid()) {
+                    $order->update(['needs_review' => true]);
+                }
+
+                return;
+            }
+
+            $payment->update(['status' => PaymentStatus::Refunded]);
+
+            // After a double payment the other payment still pays the order.
+            if ($order->isPaid() && ! $order->payments()->where('status', PaymentStatus::Paid)->exists()) {
+                $this->markAsRefunded($order);
+            }
+        });
+    }
+
+    /**
+     * The cashier checked an order under review.
+     *
+     * @return bool true when this sent the order to the bar
+     */
+    public function resolveReview(Order $order): bool
+    {
+        return $this->locked($order, function () use ($order): bool {
+            if (! $order->needs_review) {
+                throw new DomainException("Pesanan {$order->order_number} sudah tidak perlu review.");
+            }
+
+            $sendToBar = in_array($order->order_status, [OrderStatus::PendingPayment, OrderStatus::Cancelled], true);
+
+            // Approving a mismatch means the cashier settled the difference with the guest.
+            if ($order->hasAmountMismatch()) {
+                $order->payments()->latest('id')->first()?->update(['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+                $order->fill(['payment_status' => PaymentStatus::Paid, 'paid_at' => now()]);
+            }
+
+            $order->fill(['needs_review' => false]);
+            if ($sendToBar) {
+                $order->fill(['order_status' => OrderStatus::Confirmed]);
+            }
+            $order->save();
+
+            return $sendToBar;
+        });
     }
 
     /**
@@ -107,7 +236,8 @@ class OrderStateMachine
      */
     public function markDelivered(Order $order): void
     {
-        if (! $order->isPaid() || $order->needs_review) {
+        // A paid order may still be under review for a second payment; the food goes out anyway.
+        if (! $order->isPaid()) {
             throw new DomainException('Pesanan belum lunas atau masih diverifikasi kasir.');
         }
 
@@ -140,25 +270,47 @@ class OrderStateMachine
     {
         return Order::query()
             ->where('payment_status', PaymentStatus::Paid)
-            ->where('needs_review', false)
             ->whereIn('order_status', self::UNDELIVERED)
             ->when($createdBefore, fn ($q) => $q->where('created_at', '<', $createdBefore))
             ->update(['order_status' => OrderStatus::Completed, 'updated_at' => now()]);
     }
 
     /**
-     * Cancel an unpaid order.
+     * Cancel an unpaid order and close its open payments.
      */
     public function cancelOrder(Order $order, string $reason = ''): void
     {
-        if ($order->payment_status === PaymentStatus::Paid) {
-            throw new DomainException('Pesanan yang sudah dibayar tidak dapat dibatalkan otomatis.');
-        }
+        $this->locked($order, function () use ($order): void {
+            if ($order->isPaid()) {
+                throw new DomainException('Pesanan yang sudah dibayar tidak dapat dibatalkan otomatis.');
+            }
 
-        $order->update([
-            'order_status' => OrderStatus::Cancelled,
-            'payment_status' => PaymentStatus::Expired,
-        ]);
+            $order->update([
+                'order_status' => OrderStatus::Cancelled,
+                'payment_status' => PaymentStatus::Expired,
+                'needs_review' => false,
+            ]);
+            $order->payments()->where('status', PaymentStatus::Pending)->update(['status' => PaymentStatus::Expired]);
+        });
+    }
+
+    /**
+     * Cancel an order nobody paid in time. Orders the cashier has to decide on are left alone.
+     */
+    public function cancelIfUnpaid(Order $order): bool
+    {
+        return $this->locked($order, function () use ($order): bool {
+            if ($order->payment_status !== PaymentStatus::Pending
+                || $order->order_status !== OrderStatus::PendingPayment
+                || $order->payment_claimed_at !== null
+                || $order->needs_review) {
+                return false;
+            }
+
+            $this->cancelOrder($order);
+
+            return true;
+        });
     }
 
     /**
@@ -173,6 +325,7 @@ class OrderStateMachine
         $order->update([
             'payment_status' => PaymentStatus::Refunded,
             'order_status' => OrderStatus::Cancelled,
+            'needs_review' => false,
         ]);
     }
 }

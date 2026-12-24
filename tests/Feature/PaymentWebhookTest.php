@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\PaymentEvent;
 use App\Models\Table;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class PaymentWebhookTest extends TestCase
@@ -235,10 +236,13 @@ class PaymentWebhookTest extends TestCase
         ]);
 
         $response = $this->postJson(route('api.webhooks.payment', ['gateway' => 'xendit']), [
-            'status' => 'COMPLETED',
-            'amount' => 30000,
-            'qr_code' => [
-                'id' => 'qr_xendit_nokey',
+            'event' => 'qr.payment',
+            'api_version' => '2022-07-31',
+            'data' => [
+                'id' => 'qrpy_qr_xendit_nokey',
+                'amount' => 30000,
+                'status' => 'SUCCEEDED',
+                'qr_id' => 'qr_xendit_nokey',
                 'reference_id' => 'ORD-XNOKEY-001',
             ],
         ]);
@@ -272,10 +276,13 @@ class PaymentWebhookTest extends TestCase
         ]);
 
         $payload = [
-            'status' => 'COMPLETED',
-            'amount' => 35000,
-            'qr_code' => [
-                'id' => 'qr_xendit_12345',
+            'event' => 'qr.payment',
+            'api_version' => '2022-07-31',
+            'data' => [
+                'id' => 'qrpy_qr_xendit_12345',
+                'amount' => 35000,
+                'status' => 'SUCCEEDED',
+                'qr_id' => 'qr_xendit_12345',
                 'reference_id' => 'ORD-XENDIT-001',
             ],
         ];
@@ -292,5 +299,61 @@ class PaymentWebhookTest extends TestCase
         $order->refresh();
         $this->assertSame(OrderStatus::Confirmed, $order->order_status);
         $this->assertSame(PaymentStatus::Paid, $order->payment_status);
+    }
+
+    public function test_every_xendit_payment_is_its_own_event(): void
+    {
+        config(['payment.xendit.webhook_token' => 'TOKEN']);
+
+        foreach (['qr_A', 'qr_B'] as $qrId) {
+            $payment = Payment::factory()->create([
+                'order_id' => Order::factory()->create(['total_amount' => 35000])->id,
+                'gateway' => 'xendit',
+                'provider_ref' => $qrId,
+                'amount' => 35000,
+            ]);
+
+            $this->withHeaders(['x-callback-token' => 'TOKEN'])
+                ->postJson(route('api.webhooks.payment', ['gateway' => 'xendit']), [
+                    'event' => 'qr.payment',
+                    'data' => ['id' => "qrpy_{$qrId}", 'amount' => 35000, 'status' => 'SUCCEEDED', 'qr_id' => $qrId],
+                ])->assertOk()->assertJson(['status' => 'success']);
+
+            $this->assertSame(PaymentStatus::Paid, $payment->refresh()->status);
+        }
+    }
+
+    public function test_malformed_webhook_fields_are_rejected_instead_of_crashing(): void
+    {
+        config(['payment.midtrans.server_key' => 'KEY', 'payment.xendit.webhook_token' => 'TOKEN']);
+
+        $this->postJson(route('api.webhooks.payment', ['gateway' => 'midtrans']), ['order_id' => ['x']])->assertUnauthorized();
+        $this->postJson(route('api.webhooks.payment', ['gateway' => 'xendit']), ['data' => ['qr_id' => ['x']]])->assertUnauthorized();
+        $this->postJson(route('api.webhooks.payment', ['gateway' => 'xendit']), ['data' => 'x'])->assertUnauthorized();
+    }
+
+    public function test_rejected_webhook_does_not_write_its_body_to_the_log(): void
+    {
+        config(['payment.midtrans.server_key' => 'KEY']);
+        Log::spy();
+
+        $this->postJson(route('api.webhooks.payment', ['gateway' => 'midtrans']), [
+            'order_id' => str_repeat('A', 5000),
+            'junk' => str_repeat('B', 5000),
+        ])->assertUnauthorized();
+
+        Log::shouldHaveReceived('warning')->once()
+            ->withArgs(fn (string $message, array $context): bool => strlen($message.json_encode($context)) < 300);
+    }
+
+    public function test_webhook_endpoint_is_rate_limited(): void
+    {
+        $url = route('api.webhooks.payment', ['gateway' => 'midtrans']);
+
+        for ($i = 0; $i < 120; $i++) {
+            $this->postJson($url)->assertUnauthorized();
+        }
+
+        $this->postJson($url)->assertTooManyRequests();
     }
 }

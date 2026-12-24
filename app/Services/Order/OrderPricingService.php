@@ -46,7 +46,7 @@ class OrderPricingService
             $notes = isset($cartItem['notes']) ? trim((string) $cartItem['notes']) : null;
 
             /** @var Product|null $product */
-            $product = Product::find($productId);
+            $product = Product::with('modifierGroups')->find($productId);
 
             if (! $product) {
                 throw new DomainException('Produk yang dipilih tidak ditemukan.');
@@ -73,6 +73,24 @@ class OrderPricingService
                 ->get()
                 // Keep the cart's order so receipts and the bar list modifiers as the menu does.
                 ->sortBy(fn (ModifierOption $option) => array_search($option->id, $selectedOptionIds, true));
+
+            // The cart holds whatever ids the browser sent, so repeat the menu's rules here.
+            $foreign = $options->first(fn (ModifierOption $option) => ! $product->modifierGroups->contains('id', $option->modifier_group_id));
+            if ($foreign) {
+                throw new DomainException("Varian '{$foreign->name}' tidak tersedia untuk {$product->name}.");
+            }
+
+            foreach ($product->modifierGroups as $group) {
+                $chosen = $options->where('modifier_group_id', $group->id)->count();
+
+                if ($group->is_required && $chosen === 0) {
+                    throw new DomainException("Pilih {$group->name} untuk {$product->name}.");
+                }
+
+                if ($chosen > $group->max_select) {
+                    throw new DomainException("Maksimal pilih {$group->max_select} opsi {$group->name} untuk {$product->name}.");
+                }
+            }
 
             $modifierSnapshots = [];
             $modifiersTotalDelta = 0;

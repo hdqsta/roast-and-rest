@@ -5,6 +5,7 @@ namespace App\Services\Payment;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\Payment;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -78,6 +79,11 @@ class MidtransGateway implements PaymentGateway
             }
         }
 
+        // Midtrans can report an error in the body of an HTTP 200 response.
+        if ($qrString === '' && $qrUrl === '') {
+            throw new RequestException($response);
+        }
+
         return new PaymentIntent(
             gateway: 'midtrans',
             amount: $order->total_amount,
@@ -92,13 +98,15 @@ class MidtransGateway implements PaymentGateway
 
     public function parseWebhook(Request $request): PaymentNotification
     {
-        $orderId = (string) $request->input('order_id', '');
-        $statusCode = (string) $request->input('status_code', '');
-        $grossAmount = (string) $request->input('gross_amount', '0');
-        $signatureKey = (string) $request->input('signature_key', '');
-        $transactionStatus = (string) $request->input('transaction_status', '');
-        $fraudStatus = (string) $request->input('fraud_status', '');
-        $transactionId = (string) $request->input('transaction_id', '');
+        // Anyone can post here: a nested value must end as a wrong signature, not as a 500.
+        $input = array_filter($request->all(), is_scalar(...));
+        $orderId = (string) ($input['order_id'] ?? '');
+        $statusCode = (string) ($input['status_code'] ?? '');
+        $grossAmount = (string) ($input['gross_amount'] ?? '0');
+        $signatureKey = (string) ($input['signature_key'] ?? '');
+        $transactionStatus = (string) ($input['transaction_status'] ?? '');
+        $fraudStatus = (string) ($input['fraud_status'] ?? '');
+        $transactionId = (string) ($input['transaction_id'] ?? '');
 
         // Signature validation: SHA512(order_id + status_code + gross_amount + ServerKey).
         // Fail closed: an unconfigured server key would otherwise let anyone forge
@@ -127,7 +135,8 @@ class MidtransGateway implements PaymentGateway
             status: $status,
             dedupeKey: $dedupeKey,
             payload: $request->all(),
-            signatureValid: $signatureValid
+            signatureValid: $signatureValid,
+            partialRefund: $transactionStatus === 'partial_refund',
         );
     }
 

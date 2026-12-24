@@ -5,6 +5,8 @@ namespace App\Services\Payment;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\Payment;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -18,6 +20,13 @@ class XenditGateway implements PaymentGateway
     {
         $this->secretKey = (string) config('payment.xendit.secret_key', '');
         $this->webhookToken = (string) config('payment.xendit.webhook_token', '');
+    }
+
+    private function api(): PendingRequest
+    {
+        return Http::withBasicAuth($this->secretKey, '')
+            ->withHeaders(['api-version' => '2022-07-31'])
+            ->timeout(10);
     }
 
     public function createPayment(Order $order): PaymentIntent
@@ -40,18 +49,20 @@ class XenditGateway implements PaymentGateway
             );
         }
 
-        $response = Http::withBasicAuth($this->secretKey, '')
-            ->timeout(10)
-            ->post('https://api.xendit.co/qr_codes', [
-                'reference_id' => $providerRef,
-                'type' => 'DYNAMIC',
-                'currency' => 'IDR',
-                'amount' => $order->total_amount,
-                'expires_at' => $expiresAt->toIso8601String(),
-            ]);
+        $response = $this->api()->post('https://api.xendit.co/qr_codes', [
+            'reference_id' => $providerRef,
+            'type' => 'DYNAMIC',
+            'currency' => 'IDR',
+            'amount' => $order->total_amount,
+            'expires_at' => $expiresAt->toIso8601ZuluString(),
+        ]);
 
         $body = $response->json() ?? [];
         $qrString = $body['qr_string'] ?? '';
+        if ($qrString === '') {
+            throw new RequestException($response);
+        }
+
         // The QR image is rendered locally from qr_string (App\Support\QrCode).
         $qrUrl = null;
 
@@ -76,26 +87,22 @@ class XenditGateway implements PaymentGateway
         $signatureValid = $this->webhookToken !== ''
             && hash_equals($this->webhookToken, $token);
 
-        $qrData = $request->input('qr_code', []);
-        $referenceId = (string) ($qrData['reference_id'] ?? $request->input('external_id', ''));
-        $qrId = (string) ($qrData['id'] ?? $request->input('id', ''));
-        $statusStr = (string) $request->input('status', '');
-        $amount = (int) ($request->input('amount') ?? $qrData['amount'] ?? 0);
+        $input = $request->input('data');
+        $data = array_filter(is_array($input) ? $input : [], is_scalar(...));
+        $qrId = (string) ($data['qr_id'] ?? '');
+        $statusStr = (string) ($data['status'] ?? '');
 
-        $status = match (strtoupper($statusStr)) {
-            'COMPLETED', 'SUCCEEDED' => PaymentStatus::Paid,
-            'PENDING', 'ACTIVE' => PaymentStatus::Pending,
-            'EXPIRED' => PaymentStatus::Expired,
-            'FAILED' => PaymentStatus::Failed,
-            default => PaymentStatus::Pending,
-        };
+        // Only a successful payment changes an order. After a failed attempt the QR can still be paid.
+        $status = $request->input('event') === 'qr.payment' && $statusStr === 'SUCCEEDED'
+            ? PaymentStatus::Paid
+            : PaymentStatus::Pending;
 
-        $dedupeKey = "xendit_{$qrId}_{$statusStr}";
+        $dedupeKey = 'xendit_'.($data['id'] ?? '')."_{$statusStr}";
 
         return new PaymentNotification(
             gateway: 'xendit',
-            providerRef: $qrId ?: $referenceId,
-            amount: $amount,
+            providerRef: $qrId ?: (string) ($data['reference_id'] ?? ''),
+            amount: (int) ($data['amount'] ?? 0),
             status: $status,
             dedupeKey: $dedupeKey,
             payload: $request->all(),
@@ -119,24 +126,15 @@ class XenditGateway implements PaymentGateway
             );
         }
 
-        $response = Http::withBasicAuth($this->secretKey, '')
-            ->timeout(10)
-            ->get("https://api.xendit.co/qr_codes/{$ref}");
-
-        $body = $response->json() ?? [];
-        $statusStr = strtoupper((string) ($body['status'] ?? ''));
-
-        $status = match ($statusStr) {
-            'COMPLETED', 'SUCCEEDED' => PaymentStatus::Paid,
-            'EXPIRED' => PaymentStatus::Expired,
-            'FAILED' => PaymentStatus::Failed,
-            default => $payment->status,
-        };
+        // The QR code itself is only ever ACTIVE or INACTIVE; its payments say whether money came in.
+        $body = $this->api()->get("https://api.xendit.co/qr_codes/{$ref}/payments")->json() ?? [];
+        $paid = collect($body['data'] ?? [])->firstWhere('status', 'SUCCEEDED');
+        $status = $paid ? PaymentStatus::Paid : $payment->status;
 
         return new PaymentNotification(
             gateway: 'xendit',
             providerRef: $ref,
-            amount: (int) ($body['amount'] ?? 0),
+            amount: (int) ($paid['amount'] ?? 0),
             status: $status,
             dedupeKey: "xendit_fetch_{$ref}_{$status->value}",
             payload: $body,

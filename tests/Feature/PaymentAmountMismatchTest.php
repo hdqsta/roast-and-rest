@@ -97,8 +97,8 @@ class PaymentAmountMismatchTest extends TestCase
 
         $this->withHeaders(['x-callback-token' => 'TOKEN'])
             ->postJson(route('api.webhooks.payment', ['gateway' => 'xendit']), [
-                'status' => 'COMPLETED',
-                'qr_code' => ['id' => 'TX-1'],
+                'event' => 'qr.payment',
+                'data' => ['id' => 'qrpy_1', 'status' => 'SUCCEEDED', 'qr_id' => 'TX-1'],
             ])->assertOk()->assertJson(['status' => 'amount_mismatch']);
 
         $this->assertHeldForReview($payment, 0);

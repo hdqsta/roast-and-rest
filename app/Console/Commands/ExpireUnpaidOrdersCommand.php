@@ -39,21 +39,21 @@ class ExpireUnpaidOrdersCommand extends Command
             ->where('needs_review', false)
             ->get();
 
-        $count = $expiredOrders->count();
-
-        if ($count === 0) {
+        if ($expiredOrders->isEmpty()) {
             $this->info('Tidak ada pesanan kedaluwarsa.');
 
             return self::SUCCESS;
         }
 
+        $count = 0;
+
         foreach ($expiredOrders as $order) {
-            $stateMachine->cancelOrder($order, 'Waktu pembayaran telah kedaluwarsa');
+            // Paid or claimed since the query above ran.
+            if (! $stateMachine->cancelIfUnpaid($order)) {
+                continue;
+            }
 
-            $order->payments()
-                ->where('status', PaymentStatus::Pending)
-                ->update(['status' => PaymentStatus::Expired]);
-
+            $count++;
             $this->line("Pesanan {$order->order_number} telah dibatalkan (kedaluwarsa).");
         }
 

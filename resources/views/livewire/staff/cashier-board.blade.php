@@ -57,6 +57,7 @@
             @php
                 $mismatch = $order->hasAmountMismatch();
                 $awaitingPayment = ! $mismatch && $order->payment_status === \App\Enums\PaymentStatus::Pending && $order->order_status !== \App\Enums\OrderStatus::Cancelled;
+                $paidLate = $order->needs_review && $order->order_status === \App\Enums\OrderStatus::Cancelled;
                 $claimed = $order->isPaymentClaimed();
                 $claimOverdue = $order->isPaymentClaimOverdue();
             @endphp
@@ -73,7 +74,7 @@
                 @elseif ($mismatch)
                     <p class="pill pill-error justify-self-start">Perlu review: nominal tidak cocok</p>
                 @elseif ($order->needs_review)
-                    <p class="pill pill-error justify-self-start">Perlu review: dibayar setelah kedaluwarsa</p>
+                    <p class="pill pill-error justify-self-start">Perlu review: {{ $paidLate ? 'dibayar setelah kedaluwarsa' : 'cek mutasi pembayaran' }}</p>
                 @elseif ($awaitingPayment)
                     <p class="pill pill-accent justify-self-start">Menunggu konfirmasi bayar</p>
                 @endif
@@ -133,9 +134,14 @@
                         <button type="button" wire:click="resolveReview({{ $order->id }})" wire:confirm="Selisih pembayaran {{ $order->order_number }} sudah beres? Pesanan akan dicatat lunas {{ $order->formatted_total }} dan dikirim ke bar." class="btn btn-primary btn-block">
                             Selisih beres, kirim ke bar
                         </button>
-                    @elseif ($order->needs_review)
+                    @elseif ($paidLate)
                         <button type="button" wire:click="resolveReview({{ $order->id }})" class="btn btn-primary btn-block">
                             Setujui dan kirim ke bar
+                        </button>
+                    @elseif ($order->needs_review)
+                        <p class="text-sm font-bold text-error">Ada pembayaran kedua atau refund sebagian untuk pesanan ini. Cek mutasi, lalu bereskan selisihnya dengan pelanggan. Pesanan tetap diproses.</p>
+                        <button type="button" wire:click="resolveReview({{ $order->id }})" class="btn btn-primary btn-block">
+                            Sudah dicek
                         </button>
                     @endif
 
