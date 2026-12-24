@@ -5,6 +5,8 @@
   Staff work from a cashier board, a bar queue and a delivery list.
 </p>
 
+<p align="center"><a href="https://github.com/hdqsta/roast-and-rest/actions/workflows/tests.yml"><img src="https://github.com/hdqsta/roast-and-rest/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a></p>
+
 > **Concept project.** Roast & Rest is a fictional café. The brand, menu and prices are made up, the menu photos are AI-generated, and the bundled QRIS image is a dummy that cannot be paid.
 
 | Menu | Choose options | Pay |
@@ -81,8 +83,10 @@ This uses in-memory SQLite. To run the same tests on PostgreSQL:
 
 ```bash
 createdb -U postgres roast_and_rest_test
-php artisan test --configuration=phpunit.pgsql.xml
+php artisan test -c phpunit.pgsql.xml
 ```
+
+GitHub Actions runs both on every push to `main` and on pull requests.
 
 ## License
 
