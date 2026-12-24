@@ -21,6 +21,7 @@ Small cafés lose time taking orders and matching payments by hand. Here the gue
 
 | Area | What it does |
 |---|---|
+| Public menu | `/` shows the menu and prices to anyone. Ordering still starts from a table QR. |
 | Table QR | `/t/{token}` opens the menu for that table. Tokens can be regenerated, and QR cards with the café logo are printed from the admin panel, rendered on our own server. |
 | Guest ordering | Categories, product options, cart, notes, order status page, and a list of today's orders. |
 | Payments | Static QRIS confirmed by the cashier, or dynamic QRIS through Midtrans or Xendit. Unpaid orders expire after 15 minutes. |

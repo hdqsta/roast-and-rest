@@ -173,12 +173,7 @@ class Menu extends Component
 
     public function render(CartService $cartService, OrderPricingService $pricing): View
     {
-        $categories = Category::active()
-            ->ordered()
-            ->with(['products' => fn ($query) => $query->ordered()])
-            ->get()
-            ->filter(fn (Category $category) => $category->products->isNotEmpty())
-            ->values();
+        $categories = Category::forMenu()->get();
 
         $inCart = [];
         foreach ($cartService->get() as $item) {

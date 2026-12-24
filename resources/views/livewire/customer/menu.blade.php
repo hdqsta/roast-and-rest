@@ -1,8 +1,3 @@
-@php
-    // Foto minuman di-crop lebih rapat daripada makanan (mockup: data-kind).
-    $drinkCategories = ['Coffee Series', 'Non-Coffee', 'On Cheese', 'Mocktail', 'Matcha'];
-@endphp
-
 {{--
     Menu per kategori: tab memilih kategori (0 = Semua), isi langsung berganti tanpa scroll panjang.
     Di HP bisa geser kiri/kanan untuk kategori berikut/sebelumnya. Tanpa JS semua kategori tetap tampil.
@@ -128,7 +123,6 @@
                         @endphp
                         <li
                             wire:key="product-{{ $product->id }}"
-                            data-kind="{{ in_array($category->name, $drinkCategories) ? 'drink' : 'food' }}"
                             class="product {{ $out ? 'is-out' : '' }} {{ $product->image ? '' : 'no-img' }}">
                             @if ($product->image)
                                 <button type="button" class="product-photo" tabindex="-1" aria-hidden="true" @disabled($out) wire:click="openProductModal({{ $product->id }})">

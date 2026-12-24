@@ -74,8 +74,7 @@ html, body { overflow-x: clip; }
     .product.no-img { @apply grid-cols-[minmax(0,1fr)_auto] items-center; grid-template-areas: "main act"; }
     .product.no-img .product-act { @apply flex-col-reverse items-end self-center gap-2; }
     .product-photo { grid-area: photo; @apply w-24 h-24 rounded-lg overflow-hidden bg-photo; }
-    .product-photo img { @apply w-full h-full object-cover scale-[1.4]; }
-    .product[data-kind="food"] .product-photo img { @apply scale-110; }
+    .product-photo img { @apply w-full h-full object-cover scale-110; }
     .product-main { grid-area: main; @apply grid gap-1 text-left min-w-0 disabled:cursor-not-allowed; }
     .product-name { @apply font-display text-[1.2rem] leading-[1.15] break-words; }
     .product-desc { @apply text-sm text-muted; }

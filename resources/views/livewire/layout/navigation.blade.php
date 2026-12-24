@@ -5,7 +5,7 @@ use App\Livewire\Actions\Logout;
 $logout = function (Logout $logout) {
     $logout();
 
-    $this->redirect('/', navigate: true);
+    $this->redirect(route('login'), navigate: true);
 };
 
 ?>

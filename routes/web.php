@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\TableEntryController;
 use App\Http\Controllers\TableQrController;
@@ -19,8 +20,8 @@ use App\Livewire\Staff\StockManager;
 use App\Livewire\Staff\TableManager;
 use Illuminate\Support\Facades\Route;
 
-// Tidak ada halaman publik di root: tamu dilempar ke login, staf ke dashboard.
-Route::redirect('/', '/dashboard');
+// Menu untuk dilihat saja, tanpa scan QR. Memesan tetap lewat QR meja.
+Route::get('/', PublicMenuController::class)->name('home');
 
 // Customer Table Entry (Scan QR)
 Route::get('t/{token}', TableEntryController::class)->name('table.entry');

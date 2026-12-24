@@ -57,4 +57,18 @@ class Category extends Model
     {
         return $query->orderBy('sort_order')->orderBy('name');
     }
+
+    /**
+     * Scope a query to active categories that have products, with both in menu order.
+     *
+     * @param  Builder<Category>  $query
+     * @return Builder<Category>
+     */
+    public function scopeForMenu(Builder $query): Builder
+    {
+        return $query->active()
+            ->ordered()
+            ->whereHas('products')
+            ->with(['products' => fn ($query) => $query->ordered()]);
+    }
 }
